@@ -1,0 +1,1082 @@
+// ============================================================
+// 键盘打字练习系统 - 基于 EasyX 图形库
+// 学号：20250612125  姓名：辛福裕
+// ============================================================
+
+#include <graphics.h>
+#include <conio.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <windows.h>
+#include <math.h>
+
+// ==================== 常量定义 ====================
+#define MAX_USERS 100
+#define MAX_RECORDS 500
+#define MAX_NAME_LEN 32
+#define MAX_PASS_LEN 32
+#define MAX_TEXT_LEN 200
+#define SCREEN_W 1200
+#define SCREEN_H 800
+#define KEYBOARD_Y 550
+#define KEY_W 65
+#define KEY_H 55
+#define KEY_GAP 8
+
+// 颜色定义
+#define BG_COLOR RGB(30, 30, 40)
+#define PANEL_COLOR RGB(45, 45, 60)
+#define ACCENT_COLOR RGB(0, 200, 255)
+#define ACCENT2_COLOR RGB(255, 100, 150)
+#define SUCCESS_COLOR RGB(50, 200, 100)
+#define ERROR_COLOR RGB(255, 80, 80)
+#define TEXT_COLOR RGB(220, 220, 220)
+#define DIM_COLOR RGB(120, 120, 140)
+#define GOLD_COLOR RGB(255, 215, 0)
+
+// ==================== 数据结构 ====================
+
+// 用户结构体
+typedef struct {
+    char username[MAX_NAME_LEN];
+    char password[MAX_PASS_LEN];
+    int total_practice;      // 总练习次数
+    int total_chars;         // 总字符数
+    int total_time;          // 总用时(秒)
+    double avg_speed;        // 平均速度
+    double avg_accuracy;     // 平均准确率
+    int key_press_count[128]; // 按键统计
+    int key_error_count[128]; // 按键错误统计
+} User;
+
+// 成绩记录
+typedef struct {
+    char username[MAX_NAME_LEN];
+    char date[32];
+    char mode[32];           // 练习模式
+    int duration;            // 时长(秒)
+    int total_chars;         // 总字符数
+    int correct_chars;       // 正确字符数
+    double speed;            // 速度(字/分)
+    double accuracy;         // 准确率(%)
+    int score;               // 综合得分
+} Record;
+
+// 粒子特效
+typedef struct {
+    float x, y;
+    float vx, vy;
+    float life;
+    float maxLife;
+    COLORREF color;
+    int size;
+} Particle;
+
+// 练习设置
+typedef struct {
+    int mode;                // 0=随机字母 1=单词 2=文章 3=代码
+    int duration;            // 练习时长(秒)
+    int difficulty;          // 0=简单 1=中等 2=困难
+    int show_keyboard;       // 是否显示键盘
+    int show_particles;      // 是否显示特效
+    int sound_enabled;       // 是否开启音效
+} Settings;
+
+// ==================== 全局变量 ====================
+User users[MAX_USERS];
+int user_count = 0;
+Record records[MAX_RECORDS];
+int record_count = 0;
+User* current_user = NULL;
+Settings settings = {0, 60, 1, 1, 1, 1};
+
+Particle particles[200];
+int particle_count = 0;
+
+char practice_text[MAX_TEXT_LEN];
+int text_length = 0;
+int current_pos = 0;
+int correct_count = 0;
+int error_count = 0;
+clock_t start_time;
+bool is_practicing = false;
+
+// 练习文本库
+const char* word_list[] = {
+    "hello", "world", "program", "computer", "keyboard",
+    "practice", "typing", "speed", "accuracy", "challenge",
+    "algorithm", "database", "network", "security", "software",
+    "development", "engineering", "technology", "innovation", "creative"
+};
+const char* article_text = "The quick brown fox jumps over the lazy dog. Programming is the art of telling another human what one wants the computer to do. Good code is its own best documentation.";
+const char* code_text = "int main() { printf(\"Hello World\"); return 0; } #include <stdio.h> void swap(int* a, int* b) { int t = *a; *a = *b; *b = t; }";
+
+// ==================== 文件操作 ====================
+
+void save_users() {
+    FILE* fp = fopen("users.dat", "wb");
+    if (fp) {
+        fwrite(&user_count, sizeof(int), 1, fp);
+        fwrite(users, sizeof(User), user_count, fp);
+        fclose(fp);
+    }
+}
+
+void load_users() {
+    FILE* fp = fopen("users.dat", "rb");
+    if (fp) {
+        fread(&user_count, sizeof(int), 1, fp);
+        if (user_count > MAX_USERS) user_count = MAX_USERS;
+        fread(users, sizeof(User), user_count, fp);
+        fclose(fp);
+    }
+}
+
+void save_records() {
+    FILE* fp = fopen("records.dat", "wb");
+    if (fp) {
+        fwrite(&record_count, sizeof(int), 1, fp);
+        fwrite(records, sizeof(Record), record_count, fp);
+        fclose(fp);
+    }
+}
+
+void load_records() {
+    FILE* fp = fopen("records.dat", "rb");
+    if (fp) {
+        fread(&record_count, sizeof(int), 1, fp);
+        if (record_count > MAX_RECORDS) record_count = MAX_RECORDS;
+        fread(records, sizeof(Record), record_count, fp);
+        fclose(fp);
+    }
+}
+
+// ==================== 工具函数 ====================
+
+void get_current_date(char* buf) {
+    time_t t = time(NULL);
+    struct tm* tm_info = localtime(&t);
+    sprintf(buf, "%04d-%02d-%02d %02d:%02d:%02d",
+            tm_info->tm_year + 1900, tm_info->tm_mon + 1, tm_info->tm_mday,
+            tm_info->tm_hour, tm_info->tm_min, tm_info->tm_sec);
+}
+
+// 绘制圆角矩形
+void roundrect(int left, int top, int right, int bottom, int radius, COLORREF fill, COLORREF border) {
+    setfillcolor(fill);
+    setlinecolor(border);
+    fillroundrect(left, top, right, bottom, radius * 2, radius * 2);
+    roundrect(left, top, right, bottom, radius * 2, radius * 2);
+}
+
+// 绘制带阴影的按钮
+void draw_button(int x, int y, int w, int h, const char* text, COLORREF bg, COLORREF text_color, bool hover) {
+    if (hover) {
+        setfillcolor(RGB(0, 0, 0));
+        solidroundrect(x + 3, y + 3, x + w + 3, y + h + 3, 10, 10);
+    }
+    COLORREF actual_bg = hover ? RGB(
+        GetRValue(bg) + 30 > 255 ? 255 : GetRValue(bg) + 30,
+        GetGValue(bg) + 30 > 255 ? 255 : GetGValue(bg) + 30,
+        GetBValue(bg) + 30 > 255 ? 255 : GetBValue(bg) + 30
+    ) : bg;
+    roundrect(x, y, x + w, y + h, 8, actual_bg, ACCENT_COLOR);
+    settextcolor(text_color);
+    setbkmode(TRANSPARENT);
+    settextstyle(20, 0, _T("微软雅黑"));
+    int tw = textwidth(text);
+    int th = textheight(text);
+    outtextxy(x + (w - tw) / 2, y + (h - th) / 2, text);
+}
+
+// 绘制输入框
+void draw_input_box(int x, int y, int w, int h, const char* text, bool active, const char* placeholder) {
+    COLORREF border = active ? ACCENT_COLOR : DIM_COLOR;
+    COLORREF fill = active ? RGB(55, 55, 75) : RGB(40, 40, 55);
+    roundrect(x, y, x + w, y + h, 6, fill, border);
+    settextcolor(TEXT_COLOR);
+    setbkmode(TRANSPARENT);
+    settextstyle(18, 0, _T("微软雅黑"));
+    if (strlen(text) > 0) {
+        outtextxy(x + 12, y + (h - 18) / 2, text);
+    } else {
+        settextcolor(DIM_COLOR);
+        outtextxy(x + 12, y + (h - 18) / 2, placeholder);
+    }
+}
+
+// ==================== 粒子特效 ====================
+
+void add_particle(float x, float y, COLORREF color) {
+    if (particle_count >= 200) return;
+    Particle* p = &particles[particle_count++];
+    p->x = x;
+    p->y = y;
+    float angle = (float)(rand() % 360) * 3.14159f / 180.0f;
+    float speed = (float)(rand() % 50 + 30) / 10.0f;
+    p->vx = cos(angle) * speed;
+    p->vy = sin(angle) * speed - 3;
+    p->life = 1.0f;
+    p->maxLife = (float)(rand() % 30 + 20) / 10.0f;
+    p->color = color;
+    p->size = rand() % 6 + 3;
+}
+
+void update_particles() {
+    for (int i = 0; i < particle_count; i++) {
+        particles[i].x += particles[i].vx;
+        particles[i].y += particles[i].vy;
+        particles[i].vy += 0.15f;
+        particles[i].life -= 0.02f;
+        if (particles[i].life <= 0) {
+            particles[i] = particles[particle_count - 1];
+            particle_count--;
+            i--;
+        }
+    }
+}
+
+void draw_particles() {
+    for (int i = 0; i < particle_count; i++) {
+        Particle* p = &particles[i];
+        int alpha = (int)(p->life * 255);
+        if (alpha < 0) alpha = 0;
+        if (alpha > 255) alpha = 255;
+        COLORREF c = p->color;
+        int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
+        setfillcolor(RGB(r, g, b));
+        setlinecolor(RGB(r, g, b));
+        int s = (int)(p->size * p->life);
+        if (s < 1) s = 1;
+        solidellipse((int)p->x - s, (int)p->y - s, (int)p->x + s, (int)p->y + s);
+    }
+}
+
+// ==================== 键盘绘制 ====================
+
+void draw_key(int x, int y, int w, int h, char c, bool pressed, bool target) {
+    COLORREF bg, border, text;
+    if (pressed) {
+        bg = ACCENT_COLOR;
+        border = RGB(0, 230, 255);
+        text = RGB(0, 0, 0);
+    } else if (target) {
+        bg = ACCENT2_COLOR;
+        border = RGB(255, 150, 180);
+        text = RGB(255, 255, 255);
+    } else {
+        bg = RGB(60, 60, 80);
+        border = RGB(80, 80, 100);
+        text = TEXT_COLOR;
+    }
+    roundrect(x, y, x + w, y + h, 5, bg, border);
+    settextcolor(text);
+    setbkmode(TRANSPARENT);
+    settextstyle(16, 0, _T("Consolas"));
+    char str[4] = {c, '\0'};
+    if (c == ' ') strcpy(str, "SPACE");
+    int tw = textwidth(str);
+    int th = textheight(str);
+    outtextxy(x + (w - tw) / 2, y + (h - th) / 2, str);
+}
+
+void draw_keyboard(char target_key) {
+    if (!settings.show_keyboard) return;
+    roundrect(80, KEYBOARD_Y - 20, SCREEN_W - 80, KEYBOARD_Y + 220, 15, RGB(35, 35, 50), RGB(60, 60, 80));
+    char row1[] = "QWERTYUIOP";
+    char row2[] = "ASDFGHJKL";
+    char row3[] = "ZXCVBNM";
+    int start_x = 120;
+    int y = KEYBOARD_Y;
+    for (int i = 0; i < 10; i++) {
+        bool pressed = (GetAsyncKeyState(row1[i]) & 0x8000) != 0;
+        bool target = (target_key == row1[i] || target_key == row1[i] + 32);
+        draw_key(start_x + i * (KEY_W + KEY_GAP), y, KEY_W, KEY_H, row1[i], pressed, target);
+    }
+    y += KEY_H + KEY_GAP + 5;
+    start_x = 140;
+    for (int i = 0; i < 9; i++) {
+        bool pressed = (GetAsyncKeyState(row2[i]) & 0x8000) != 0;
+        bool target = (target_key == row2[i] || target_key == row2[i] + 32);
+        draw_key(start_x + i * (KEY_W + KEY_GAP), y, KEY_W, KEY_H, row2[i], pressed, target);
+    }
+    y += KEY_H + KEY_GAP + 5;
+    start_x = 170;
+    for (int i = 0; i < 7; i++) {
+        bool pressed = (GetAsyncKeyState(row3[i]) & 0x8000) != 0;
+        bool target = (target_key == row3[i] || target_key == row3[i] + 32);
+        draw_key(start_x + i * (KEY_W + KEY_GAP), y, KEY_W, KEY_H, row3[i], pressed, target);
+    }
+    bool space_pressed = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+    bool space_target = (target_key == ' ');
+    draw_key(350, y + KEY_H + KEY_GAP + 5, 400, KEY_H, ' ', space_pressed, space_target);
+}
+
+// ==================== 练习文本生成 ====================
+
+void generate_practice_text() {
+    memset(practice_text, 0, sizeof(practice_text));
+    text_length = 0;
+    switch (settings.mode) {
+        case 0: {
+            int len = 80 + settings.difficulty * 40;
+            for (int i = 0; i < len; i++) {
+                if (rand() % 5 == 0) practice_text[text_length++] = ' ';
+                else practice_text[text_length++] = 'a' + (rand() % 26);
+            }
+            break;
+        }
+        case 1: {
+            int word_count = 15 + settings.difficulty * 10;
+            for (int i = 0; i < word_count; i++) {
+                if (i > 0) practice_text[text_length++] = ' ';
+                const char* word = word_list[rand() % 20];
+                strcat(practice_text + text_length, word);
+                text_length += strlen(word);
+            }
+            break;
+        }
+        case 2:
+            strcpy(practice_text, article_text);
+            text_length = strlen(practice_text);
+            break;
+        case 3:
+            strcpy(practice_text, code_text);
+            text_length = strlen(practice_text);
+            break;
+    }
+    practice_text[text_length] = '\0';
+}
+
+// ==================== 界面绘制 ====================
+
+void draw_background() {
+    setbkcolor(BG_COLOR);
+    cleardevice();
+    setfillcolor(RGB(25, 25, 35));
+    solidrectangle(0, 0, SCREEN_W, 60);
+    settextcolor(ACCENT_COLOR);
+    setbkmode(TRANSPARENT);
+    settextstyle(28, 0, _T("微软雅黑"));
+    outtextxy(30, 15, "键盘打字练习系统");
+    settextstyle(14, 0, _T("微软雅黑"));
+    settextcolor(DIM_COLOR);
+    outtextxy(SCREEN_W - 250, 20, "学号：20250612125  姓名：辛福裕");
+    setfillcolor(RGB(25, 25, 35));
+    solidrectangle(0, SCREEN_H - 30, SCREEN_W, SCREEN_H);
+    settextcolor(DIM_COLOR);
+    settextstyle(12, 0, _T("微软雅黑"));
+    outtextxy(20, SCREEN_H - 22, "按 ESC 返回上级 | 方向键导航 | Enter 确认");
+}
+
+// ==================== 登录/注册界面 ====================
+
+void draw_login_screen(char* username, char* password, int active_field, int mode, const char* message) {
+    draw_background();
+    roundrect(350, 150, 850, 600, 15, PANEL_COLOR, RGB(70, 70, 90));
+    settextcolor(TEXT_COLOR);
+    setbkmode(TRANSPARENT);
+    settextstyle(32, 0, _T("微软雅黑"));
+    const char* title = (mode == 0) ? "用户登录" : "用户注册";
+    int tw = textwidth(title);
+    outtextxy(600 - tw / 2, 180, title);
+    setlinecolor(DIM_COLOR);
+    line(400, 230, 800, 230);
+    settextcolor(TEXT_COLOR);
+    settextstyle(18, 0, _T("微软雅黑"));
+    outtextxy(400, 270, "用户名：");
+    draw_input_box(400, 300, 400, 45, username, active_field == 0, "请输入用户名");
+    outtextxy(400, 370, "密码：");
+    char masked[64] = {0};
+    for (int i = 0; i < strlen(password); i++) masked[i] = '*';
+    draw_input_box(400, 400, 400, 45, masked, active_field == 1, "请输入密码");
+    if (strlen(message) > 0) {
+        settextcolor(ERROR_COLOR);
+        settextstyle(14, 0, _T("微软雅黑"));
+        outtextxy(400, 460, message);
+    }
+    int mx = 0, my = 0;
+    if (MouseHit()) {
+        MOUSEMSG m = GetMouseMsg();
+        mx = m.x; my = m.y;
+    }
+    bool btn1_hover = (mx >= 420 && mx <= 580 && my >= 500 && my <= 550);
+    bool btn2_hover = (mx >= 620 && mx <= 780 && my >= 500 && my <= 550);
+    draw_button(420, 500, 160, 50, (mode == 0) ? "登录" : "注册", ACCENT_COLOR, RGB(0, 0, 0), btn1_hover);
+    draw_button(620, 500, 160, 50, (mode == 0) ? "去注册" : "去登录", RGB(80, 80, 100), TEXT_COLOR, btn2_hover);
+}
+
+int login_register_loop() {
+    char username[MAX_NAME_LEN] = {0};
+    char password[MAX_PASS_LEN] = {0};
+    int active_field = 0;
+    int mode = 0;
+    char message[128] = {0};
+    while (true) {
+        draw_login_screen(username, password, active_field, mode, message);
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) return -1;
+            if (ch == 9) active_field = 1 - active_field;
+            else if (ch == 13) {
+                if (strlen(username) == 0 || strlen(password) == 0) {
+                    strcpy(message, "用户名和密码不能为空！");
+                } else {
+                    if (mode == 0) {
+                        bool found = false;
+                        for (int i = 0; i < user_count; i++) {
+                            if (strcmp(users[i].username, username) == 0 && strcmp(users[i].password, password) == 0) {
+                                current_user = &users[i];
+                                return 0;
+                            }
+                        }
+                        strcpy(message, "用户名或密码错误！");
+                    } else {
+                        bool exists = false;
+                        for (int i = 0; i < user_count; i++) {
+                            if (strcmp(users[i].username, username) == 0) {
+                                exists = true; break;
+                            }
+                        }
+                        if (exists) strcpy(message, "用户名已存在！");
+                        else if (user_count >= MAX_USERS) strcpy(message, "用户数量已达上限！");
+                        else {
+                            strcpy(users[user_count].username, username);
+                            strcpy(users[user_count].password, password);
+                            users[user_count].total_practice = 0;
+                            users[user_count].total_chars = 0;
+                            users[user_count].total_time = 0;
+                            users[user_count].avg_speed = 0;
+                            users[user_count].avg_accuracy = 0;
+                            memset(users[user_count].key_press_count, 0, sizeof(users[user_count].key_press_count));
+                            memset(users[user_count].key_error_count, 0, sizeof(users[user_count].key_error_count));
+                            user_count++;
+                            save_users();
+                            strcpy(message, "注册成功！请登录");
+                            mode = 0;
+                            username[0] = '\0';
+                            password[0] = '\0';
+                        }
+                    }
+                }
+            }
+            else if (ch == 8) {
+                if (active_field == 0 && strlen(username) > 0) username[strlen(username) - 1] = '\0';
+                else if (active_field == 1 && strlen(password) > 0) password[strlen(password) - 1] = '\0';
+            }
+            else if (ch >= 32 && ch <= 126) {
+                if (active_field == 0 && strlen(username) < MAX_NAME_LEN - 1) {
+                    username[strlen(username)] = ch;
+                    username[strlen(username)] = '\0';
+                } else if (active_field == 1 && strlen(password) < MAX_PASS_LEN - 1) {
+                    password[strlen(password)] = ch;
+                    password[strlen(password)] = '\0';
+                }
+            }
+        }
+        if (MouseHit()) {
+            MOUSEMSG m = GetMouseMsg();
+            if (m.uMsg == WM_LBUTTONDOWN) {
+                if (m.x >= 400 && m.x <= 800 && m.y >= 300 && m.y <= 345) active_field = 0;
+                else if (m.x >= 400 && m.x <= 800 && m.y >= 400 && m.y <= 445) active_field = 1;
+                else if (m.x >= 620 && m.x <= 780 && m.y >= 500 && m.y <= 550) {
+                    mode = 1 - mode;
+                    strcpy(message, "");
+                }
+            }
+        }
+        Sleep(16);
+    }
+    return -1;
+}
+
+// ==================== 主菜单 ====================
+
+void draw_main_menu(int selected) {
+    draw_background();
+    settextcolor(ACCENT_COLOR);
+    setbkmode(TRANSPARENT);
+    settextstyle(36, 0, _T("微软雅黑"));
+    char welcome[128];
+    sprintf(welcome, "欢迎，%s！", current_user->username);
+    int tw = textwidth(welcome);
+    outtextxy(600 - tw / 2, 100, welcome);
+    roundrect(150, 170, 400, 280, 10, RGB(40, 50, 70), RGB(60, 80, 110));
+    settextcolor(TEXT_COLOR);
+    settextstyle(16, 0, _T("微软雅黑"));
+    outtextxy(170, 185, "练习统计");
+    char buf[64];
+    sprintf(buf, "总练习: %d 次", current_user->total_practice);
+    outtextxy(170, 215, buf);
+    sprintf(buf, "平均速度: %.1f 字/分", current_user->avg_speed);
+    outtextxy(170, 240, buf);
+    sprintf(buf, "平均准确率: %.1f%%", current_user->avg_accuracy);
+    outtextxy(170, 265, buf);
+    roundrect(420, 170, 670, 280, 10, RGB(50, 40, 60), RGB(80, 60, 90));
+    outtextxy(440, 185, "累计数据");
+    sprintf(buf, "总字符: %d", current_user->total_chars);
+    outtextxy(440, 215, buf);
+    sprintf(buf, "总用时: %d 秒", current_user->total_time);
+    outtextxy(440, 240, buf);
+    sprintf(buf, "综合得分: %d", (int)(current_user->avg_speed * current_user->avg_accuracy / 10));
+    outtextxy(440, 265, buf);
+    roundrect(690, 170, 1050, 280, 10, RGB(50, 50, 40), RGB(90, 80, 60));
+    outtextxy(710, 185, "当前设置");
+    const char* modes[] = {"随机字母", "单词练习", "文章练习", "代码练习"};
+    sprintf(buf, "模式: %s", modes[settings.mode]);
+    outtextxy(710, 215, buf);
+    sprintf(buf, "时长: %d 秒", settings.duration);
+    outtextxy(710, 240, buf);
+    const char* diffs[] = {"简单", "中等", "困难"};
+    sprintf(buf, "难度: %s", diffs[settings.difficulty]);
+    outtextxy(710, 265, buf);
+    const char* items[] = {"开始练习", "成绩记录", "练习设置", "按键习惯", "退出登录"};
+    int mx = 0, my = 0;
+    if (MouseHit()) {
+        MOUSEMSG m = GetMouseMsg();
+        mx = m.x; my = m.y;
+    }
+    for (int i = 0; i < 5; i++) {
+        int y = 320 + i * 80;
+        bool hover = (mx >= 400 && mx <= 800 && my >= y && my <= y + 60);
+        bool sel = (i == selected);
+        COLORREF bg = sel ? ACCENT_COLOR : (hover ? RGB(60, 60, 80) : RGB(45, 45, 60));
+        COLORREF tc = sel ? RGB(0, 0, 0) : TEXT_COLOR;
+        draw_button(400, y, 400, 60, items[i], bg, tc, hover || sel);
+    }
+}
+
+int main_menu_loop() {
+    int selected = 0;
+    while (true) {
+        draw_main_menu(selected);
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) return 4;
+            if (ch == 72) selected = (selected - 1 + 5) % 5;
+            else if (ch == 80) selected = (selected + 1) % 5;
+            else if (ch == 13) return selected;
+        }
+        if (MouseHit()) {
+            MOUSEMSG m = GetMouseMsg();
+            if (m.uMsg == WM_LBUTTONDOWN) {
+                for (int i = 0; i < 5; i++) {
+                    int y = 320 + i * 80;
+                    if (m.x >= 400 && m.x <= 800 && m.y >= y && m.y <= y + 60) return i;
+                }
+            }
+            if (m.uMsg == WM_MOUSEMOVE) {
+                for (int i = 0; i < 5; i++) {
+                    int y = 320 + i * 80;
+                    if (m.x >= 400 && m.x <= 800 && m.y >= y && m.y <= y + 60) selected = i;
+                }
+            }
+        }
+        Sleep(16);
+    }
+    return 4;
+}
+
+// ==================== 练习界面 ====================
+
+void draw_practice_screen() {
+    draw_background();
+    roundrect(50, 70, SCREEN_W - 50, 380, 15, PANEL_COLOR, RGB(70, 70, 90));
+    settextstyle(22, 0, _T("Consolas"));
+    int x = 80, y = 100;
+    for (int i = 0; i < text_length && i < MAX_TEXT_LEN; i++) {
+        if (x > SCREEN_W - 120) { x = 80; y += 35; }
+        COLORREF c;
+        if (i < current_pos) c = SUCCESS_COLOR;
+        else if (i == current_pos) {
+            c = ACCENT_COLOR;
+            setlinecolor(ACCENT_COLOR);
+            line(x, y + 22, x + 14, y + 22);
+        } else c = DIM_COLOR;
+        if (i < current_pos && practice_text[i] != practice_text[i]) c = ERROR_COLOR;
+        settextcolor(c);
+        char str[2] = {practice_text[i], '\0'};
+        outtextxy(x, y, str);
+        x += 14;
+    }
+    roundrect(50, 400, SCREEN_W - 50, 530, 10, RGB(35, 35, 50), RGB(60, 60, 80));
+    clock_t now = clock();
+    int elapsed = (int)((now - start_time) / CLOCKS_PER_SEC);
+    int remaining = settings.duration - elapsed;
+    if (remaining < 0) remaining = 0;
+    double speed = 0;
+    double accuracy = 0;
+    if (elapsed > 0) {
+        speed = (double)correct_count / elapsed * 60.0;
+        if (current_pos > 0) accuracy = (double)correct_count / current_pos * 100.0;
+    }
+    settextcolor(TEXT_COLOR);
+    settextstyle(18, 0, _T("微软雅黑"));
+    char buf[128];
+    sprintf(buf, "速度: %.1f 字/分", speed);
+    outtextxy(80, 420, buf);
+    sprintf(buf, "准确率: %.1f%%", accuracy);
+    outtextxy(350, 420, buf);
+    sprintf(buf, "进度: %d/%d", current_pos, text_length);
+    outtextxy(580, 420, buf);
+    sprintf(buf, "剩余时间: %d 秒", remaining);
+    outtextxy(800, 420, buf);
+    int bar_w = SCREEN_W - 160;
+    int progress = (int)((double)current_pos / text_length * bar_w);
+    setfillcolor(RGB(40, 40, 55));
+    solidroundrect(80, 460, 80 + bar_w, 490, 8, 8);
+    setfillcolor(ACCENT_COLOR);
+    solidroundrect(80, 460, 80 + progress, 490, 8, 8);
+    sprintf(buf, "正确: %d  错误: %d", correct_count, error_count);
+    outtextxy(80, 505, buf);
+    char target = (current_pos < text_length) ? practice_text[current_pos] : '\0';
+    draw_keyboard(target);
+    update_particles();
+    draw_particles();
+}
+
+void practice_loop() {
+    generate_practice_text();
+    current_pos = 0;
+    correct_count = 0;
+    error_count = 0;
+    particle_count = 0;
+    start_time = clock();
+    is_practicing = true;
+    while (is_practicing) {
+        draw_practice_screen();
+        clock_t now = clock();
+        int elapsed = (int)((now - start_time) / CLOCKS_PER_SEC);
+        if (elapsed >= settings.duration || current_pos >= text_length) {
+            is_practicing = false;
+            break;
+        }
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) { is_practicing = false; return; }
+            if (current_pos < text_length) {
+                char expected = practice_text[current_pos];
+                char input = ch;
+                if (expected >= 'A' && expected <= 'Z') expected += 32;
+                if (input >= 'A' && input <= 'Z') input += 32;
+                if (input == expected) {
+                    correct_count++;
+                    current_user->key_press_count[(int)ch]++;
+                    if (settings.show_particles) {
+                        int px = 80 + (current_pos % 80) * 14;
+                        int py = 100 + (current_pos / 80) * 35;
+                        for (int i = 0; i < 8; i++) add_particle(px, py, SUCCESS_COLOR);
+                    }
+                } else {
+                    error_count++;
+                    current_user->key_error_count[(int)ch]++;
+                    if (settings.show_particles) {
+                        int px = 80 + (current_pos % 80) * 14;
+                        int py = 100 + (current_pos / 80) * 35;
+                        for (int i = 0; i < 8; i++) add_particle(px, py, ERROR_COLOR);
+                    }
+                }
+                current_pos++;
+            }
+        }
+        Sleep(10);
+    }
+    clock_t end_time = clock();
+    int total_time = (int)((end_time - start_time) / CLOCKS_PER_SEC);
+    if (total_time == 0) total_time = 1;
+    double speed = (double)correct_count / total_time * 60.0;
+    double accuracy = 0;
+    if (current_pos > 0) accuracy = (double)correct_count / current_pos * 100.0;
+    int score = (int)(speed * accuracy / 10);
+    current_user->total_practice++;
+    current_user->total_chars += correct_count;
+    current_user->total_time += total_time;
+    double total_speed = current_user->avg_speed * (current_user->total_practice - 1) + speed;
+    current_user->avg_speed = total_speed / current_user->total_practice;
+    double total_acc = current_user->avg_accuracy * (current_user->total_practice - 1) + accuracy;
+    current_user->avg_accuracy = total_acc / current_user->total_practice;
+    save_users();
+    if (record_count < MAX_RECORDS) {
+        strcpy(records[record_count].username, current_user->username);
+        get_current_date(records[record_count].date);
+        const char* modes[] = {"随机字母", "单词练习", "文章练习", "代码练习"};
+        strcpy(records[record_count].mode, modes[settings.mode]);
+        records[record_count].duration = total_time;
+        records[record_count].total_chars = current_pos;
+        records[record_count].correct_chars = correct_count;
+        records[record_count].speed = speed;
+        records[record_count].accuracy = accuracy;
+        records[record_count].score = score;
+        record_count++;
+        save_records();
+    }
+    while (true) {
+        draw_background();
+        roundrect(300, 150, 900, 600, 15, PANEL_COLOR, RGB(70, 70, 90));
+        settextcolor(ACCENT_COLOR);
+        settextstyle(36, 0, _T("微软雅黑"));
+        int tw = textwidth("练习完成！");
+        outtextxy(600 - tw / 2, 180, "练习完成！");
+        settextcolor(TEXT_COLOR);
+        settextstyle(22, 0, _T("微软雅黑"));
+        char buf[128];
+        sprintf(buf, "速度: %.1f 字/分", speed);
+        outtextxy(450, 250, buf);
+        sprintf(buf, "准确率: %.1f%%", accuracy);
+        outtextxy(450, 290, buf);
+        sprintf(buf, "正确字符: %d", correct_count);
+        outtextxy(450, 330, buf);
+        sprintf(buf, "错误字符: %d", error_count);
+        outtextxy(450, 370, buf);
+        sprintf(buf, "用时: %d 秒", total_time);
+        outtextxy(450, 410, buf);
+        sprintf(buf, "综合得分: %d", score);
+        outtextxy(450, 450, buf);
+        const char* grade;
+        COLORREF grade_color;
+        if (score >= 800) { grade = "S - 完美！"; grade_color = GOLD_COLOR; }
+        else if (score >= 600) { grade = "A - 优秀！"; grade_color = SUCCESS_COLOR; }
+        else if (score >= 400) { grade = "B - 良好"; grade_color = ACCENT_COLOR; }
+        else if (score >= 200) { grade = "C - 及格"; grade_color = RGB(255, 200, 100); }
+        else { grade = "D - 继续加油"; grade_color = ERROR_COLOR; }
+        settextcolor(grade_color);
+        settextstyle(28, 0, _T("微软雅黑"));
+        tw = textwidth(grade);
+        outtextxy(600 - tw / 2, 500, grade);
+        settextcolor(DIM_COLOR);
+        settextstyle(14, 0, _T("微软雅黑"));
+        outtextxy(500, 560, "按 Enter 返回主菜单");
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 13 || ch == 27) break;
+        }
+        Sleep(16);
+    }
+}
+
+// ==================== 成绩记录 ====================
+
+void draw_records_screen(int page) {
+    draw_background();
+    settextcolor(ACCENT_COLOR);
+    settextstyle(32, 0, _T("微软雅黑"));
+    int tw = textwidth("成绩记录");
+    outtextxy(600 - tw / 2, 80, "成绩记录");
+    roundrect(80, 130, SCREEN_W - 80, 170, 8, RGB(50, 50, 70), RGB(70, 70, 90));
+    settextcolor(TEXT_COLOR);
+    settextstyle(14, 0, _T("微软雅黑"));
+    outtextxy(90, 142, "日期");
+    outtextxy(280, 142, "模式");
+    outtextxy(420, 142, "时长");
+    outtextxy(500, 142, "字符");
+    outtextxy(580, 142, "正确");
+    outtextxy(660, 142, "速度");
+    outtextxy(760, 142, "准确率");
+    outtextxy(860, 142, "得分");
+    int user_records[MAX_RECORDS];
+    int user_rcount = 0;
+    for (int i = record_count - 1; i >= 0; i--) {
+        if (strcmp(records[i].username, current_user->username) == 0) {
+            user_records[user_rcount++] = i;
+        }
+    }
+    int per_page = 12;
+    int total_pages = (user_rcount + per_page - 1) / per_page;
+    if (total_pages == 0) total_pages = 1;
+    if (page >= total_pages) page = total_pages - 1;
+    if (page < 0) page = 0;
+    for (int i = 0; i < per_page && page * per_page + i < user_rcount; i++) {
+        int idx = user_records[page * per_page + i];
+        int y = 180 + i * 42;
+        COLORREF row_bg = (i % 2 == 0) ? RGB(40, 40, 55) : RGB(45, 45, 60);
+        roundrect(80, y, SCREEN_W - 80, y + 38, 5, row_bg, RGB(55, 55, 70));
+        settextcolor(TEXT_COLOR);
+        settextstyle(13, 0, _T("微软雅黑"));
+        outtextxy(90, y + 10, records[idx].date);
+        outtextxy(280, y + 10, records[idx].mode);
+        char buf[32];
+        sprintf(buf, "%ds", records[idx].duration);
+        outtextxy(420, y + 10, buf);
+        sprintf(buf, "%d", records[idx].total_chars);
+        outtextxy(500, y + 10, buf);
+        sprintf(buf, "%d", records[idx].correct_chars);
+        outtextxy(580, y + 10, buf);
+        sprintf(buf, "%.1f", records[idx].speed);
+        outtextxy(660, y + 10, buf);
+        sprintf(buf, "%.1f%%", records[idx].accuracy);
+        outtextxy(760, y + 10, buf);
+        if (records[idx].score >= 600) settextcolor(GOLD_COLOR);
+        else if (records[idx].score >= 400) settextcolor(SUCCESS_COLOR);
+        else settextcolor(TEXT_COLOR);
+        sprintf(buf, "%d", records[idx].score);
+        outtextxy(860, y + 10, buf);
+    }
+    char page_info[64];
+    sprintf(page_info, "第 %d/%d 页", page + 1, total_pages);
+    settextcolor(DIM_COLOR);
+    settextstyle(14, 0, _T("微软雅黑"));
+    outtextxy(550, 700, page_info);
+    settextcolor(DIM_COLOR);
+    outtextxy(400, 730, "← → 翻页 | ESC 返回");
+}
+
+void records_loop() {
+    int page = 0;
+    while (true) {
+        int user_rcount = 0;
+        for (int i = 0; i < record_count; i++) {
+            if (strcmp(records[i].username, current_user->username) == 0) user_rcount++;
+        }
+        int total_pages = (user_rcount + 11) / 12;
+        if (total_pages == 0) total_pages = 1;
+        draw_records_screen(page);
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) break;
+            if (ch == 75 && page > 0) page--;
+            if (ch == 77 && page < total_pages - 1) page++;
+        }
+        Sleep(16);
+    }
+}
+
+// ==================== 练习设置 ====================
+
+void draw_settings_screen(int selected) {
+    draw_background();
+    settextcolor(ACCENT_COLOR);
+    settextstyle(32, 0, _T("微软雅黑"));
+    int tw = textwidth("练习设置");
+    outtextxy(600 - tw / 2, 80, "练习设置");
+    const char* labels[] = {
+        "练习模式",
+        "练习时长(秒)",
+        "难度等级",
+        "显示键盘",
+        "特效显示",
+        "音效开关",
+        "保存并返回"
+    };
+    const char* modes[] = {"随机字母", "单词练习", "文章练习", "代码练习"};
+    const char* diffs[] = {"简单", "中等", "困难"};
+    const char* onoff[] = {"关闭", "开启"};
+    int mx = 0, my = 0;
+    if (MouseHit()) {
+        MOUSEMSG m = GetMouseMsg();
+        mx = m.x; my = m.y;
+    }
+    for (int i = 0; i < 7; i++) {
+        int y = 150 + i * 70;
+        bool hover = (mx >= 300 && mx <= 900 && my >= y && my <= y + 50);
+        bool sel = (i == selected);
+        COLORREF bg = sel ? RGB(55, 55, 80) : (hover ? RGB(50, 50, 65) : RGB(40, 40, 55));
+        roundrect(300, y, 900, y + 50, 8, bg, sel ? ACCENT_COLOR : RGB(60, 60, 75));
+        settextcolor(TEXT_COLOR);
+        settextstyle(18, 0, _T("微软雅黑"));
+        outtextxy(320, y + 14, labels[i]);
+        char buf[32];
+        switch (i) {
+            case 0: strcpy(buf, modes[settings.mode]); break;
+            case 1: sprintf(buf, "%d", settings.duration); break;
+            case 2: strcpy(buf, diffs[settings.difficulty]); break;
+            case 3: strcpy(buf, onoff[settings.show_keyboard]); break;
+            case 4: strcpy(buf, onoff[settings.show_particles]); break;
+            case 5: strcpy(buf, onoff[settings.sound_enabled]); break;
+            case 6: strcpy(buf, ">>>"); break;
+        }
+        if (i < 6) {
+            settextcolor(ACCENT_COLOR);
+            outtextxy(800, y + 14, buf);
+        } else {
+            settextcolor(SUCCESS_COLOR);
+            outtextxy(800, y + 14, buf);
+        }
+    }
+    settextcolor(DIM_COLOR);
+    settextstyle(14, 0, _T("微软雅黑"));
+    outtextxy(420, 660, "↑↓ 选择 | ← → 修改值 | Enter 确认");
+}
+
+void settings_loop() {
+    int selected = 0;
+    while (true) {
+        draw_settings_screen(selected);
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) break;
+            if (ch == 72) selected = (selected - 1 + 7) % 7;
+            if (ch == 80) selected = (selected + 1) % 7;
+            if (ch == 75) {
+                switch (selected) {
+                    case 0: settings.mode = (settings.mode - 1 + 4) % 4; break;
+                    case 1: settings.duration -= 10; if (settings.duration < 10) settings.duration = 300; break;
+                    case 2: settings.difficulty = (settings.difficulty - 1 + 3) % 3; break;
+                    case 3: settings.show_keyboard = 1 - settings.show_keyboard; break;
+                    case 4: settings.show_particles = 1 - settings.show_particles; break;
+                    case 5: settings.sound_enabled = 1 - settings.sound_enabled; break;
+                }
+            }
+            if (ch == 77) {
+                switch (selected) {
+                    case 0: settings.mode = (settings.mode + 1) % 4; break;
+                    case 1: settings.duration += 10; if (settings.duration > 300) settings.duration = 10; break;
+                    case 2: settings.difficulty = (settings.difficulty + 1) % 3; break;
+                    case 3: settings.show_keyboard = 1 - settings.show_keyboard; break;
+                    case 4: settings.show_particles = 1 - settings.show_particles; break;
+                    case 5: settings.sound_enabled = 1 - settings.sound_enabled; break;
+                }
+            }
+            if (ch == 13 && selected == 6) break;
+        }
+        if (MouseHit()) {
+            MOUSEMSG m = GetMouseMsg();
+            if (m.uMsg == WM_LBUTTONDOWN) {
+                for (int i = 0; i < 7; i++) {
+                    int y = 150 + i * 70;
+                    if (m.x >= 300 && m.x <= 900 && m.y >= y && m.y <= y + 50) {
+                        if (i == 6) return;
+                        selected = i;
+                    }
+                }
+            }
+        }
+        Sleep(16);
+    }
+}
+
+// ==================== 按键习惯分析 ====================
+
+void draw_key_habits() {
+    draw_background();
+    settextcolor(ACCENT_COLOR);
+    settextstyle(32, 0, _T("微软雅黑"));
+    int tw = textwidth("个人按键习惯分析");
+    outtextxy(600 - tw / 2, 80, "个人按键习惯分析");
+    roundrect(80, 140, SCREEN_W - 80, 500, 15, PANEL_COLOR, RGB(70, 70, 90));
+    char keys[] = "QWERTYUIOPASDFGHJKLZXCVBNM";
+    int key_x[26] = {0};
+    int key_y[26] = {0};
+    for (int i = 0; i < 26; i++) {
+        if (i < 10) {
+            key_x[i] = 150 + i * 85;
+            key_y[i] = 180;
+        } else if (i < 19) {
+            key_x[i] = 170 + (i - 10) * 85;
+            key_y[i] = 260;
+        } else {
+            key_x[i] = 200 + (i - 19) * 85;
+            key_y[i] = 340;
+        }
+    }
+    int max_press = 1;
+    for (int i = 0; i < 26; i++) {
+        int idx = keys[i];
+        if (current_user->key_press_count[idx] > max_press)
+            max_press = current_user->key_press_count[idx];
+        if (current_user->key_press_count[idx + 32] > max_press)
+            max_press = current_user->key_press_count[idx + 32];
+    }
+    for (int i = 0; i < 26; i++) {
+        int idx = keys[i];
+        int count = current_user->key_press_count[idx] + current_user->key_press_count[idx + 32];
+        int errors = current_user->key_error_count[idx] + current_user->key_error_count[idx + 32];
+        float ratio = (float)count / max_press;
+        int r = (int)(255 * ratio);
+        int g = (int)(100 * (1 - ratio));
+        int b = (int)(150 * (1 - ratio));
+        COLORREF heat = RGB(r, g, b);
+        roundrect(key_x[i], key_y[i], key_x[i] + 70, key_y[i] + 55, 6, heat, RGB(80, 80, 100));
+        settextcolor(RGB(255, 255, 255));
+        settextstyle(18, 0, _T("Consolas"));
+        char str[2] = {keys[i], '\0'};
+        outtextxy(key_x[i] + 25, key_y[i] + 8, str);
+        settextstyle(11, 0, _T("微软雅黑"));
+        char buf[16];
+        sprintf(buf, "%d", count);
+        outtextxy(key_x[i] + 20, key_y[i] + 32, buf);
+        if (errors > 0) {
+            settextcolor(ERROR_COLOR);
+            sprintf(buf, "错%d", errors);
+            outtextxy(key_x[i] + 35, key_y[i] + 32, buf);
+        }
+    }
+    roundrect(80, 520, SCREEN_W - 80, 700, 10, RGB(35, 35, 50), RGB(60, 60, 80));
+    settextcolor(TEXT_COLOR);
+    settextstyle(18, 0, _T("微软雅黑"));
+    int max_key = 0, max_err_key = 0;
+    int max_count = 0, max_err = 0;
+    for (int i = 0; i < 128; i++) {
+        if (current_user->key_press_count[i] > max_count) {
+            max_count = current_user->key_press_count[i];
+            max_key = i;
+        }
+        if (current_user->key_error_count[i] > max_err) {
+            max_err = current_user->key_error_count[i];
+            max_err_key = i;
+        }
+    }
+    char buf[128];
+    sprintf(buf, "最高频按键: %c (%d次)", max_key > 32 ? max_key : '?', max_count);
+    outtextxy(120, 545, buf);
+    sprintf(buf, "最容易按错的键: %c (%d次错误)", max_err_key > 32 ? max_err_key : '?', max_err);
+    outtextxy(120, 580, buf);
+    int total_press = 0, total_err = 0;
+    for (int i = 0; i < 128; i++) {
+        total_press += current_user->key_press_count[i];
+        total_err += current_user->key_error_count[i];
+    }
+    double err_rate = total_press > 0 ? (double)total_err / total_press * 100.0 : 0;
+    sprintf(buf, "总按键: %d  总错误: %d  错误率: %.2f%%", total_press, total_err, err_rate);
+    outtextxy(120, 615, buf);
+    settextcolor(ACCENT_COLOR);
+    if (max_err > 5) {
+        sprintf(buf, "建议: 多练习 %c 键的指法！", max_err_key > 32 ? max_err_key : '?');
+        outtextxy(120, 660, buf);
+    } else {
+        outtextxy(120, 660, "建议: 继续保持，你的按键习惯很好！");
+    }
+    settextcolor(DIM_COLOR);
+    settextstyle(14, 0, _T("微软雅黑"));
+    outtextxy(500, 730, "按 ESC 返回主菜单");
+}
+
+void key_habits_loop() {
+    while (true) {
+        draw_key_habits();
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == 27) break;
+        }
+        Sleep(16);
+    }
+}
+
+// ==================== 主函数 ====================
+
+int main() {
+    initgraph(SCREEN_W, SCREEN_H, SHOWCONSOLE);
+    setbkmode(TRANSPARENT);
+    setlinestyle(PS_SOLID, 2);
+    load_users();
+    load_records();
+    srand((unsigned)time(NULL));
+    while (true) {
+        int login_result = login_register_loop();
+        if (login_result == -1) break;
+        bool logged_in = true;
+        while (logged_in) {
+            int choice = main_menu_loop();
+            switch (choice) {
+                case 0: practice_loop(); break;
+                case 1: records_loop(); break;
+                case 2: settings_loop(); break;
+                case 3: key_habits_loop(); break;
+                case 4: current_user = NULL; logged_in = false; break;
+            }
+        }
+    }
+    closegraph();
+    return 0;
+}
